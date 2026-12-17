@@ -23,6 +23,9 @@ jobs:
           PYTHONUNBUFFERED: "1"
           GA6_STORAGE_STATE: ${{ secrets.GA6_STORAGE_STATE }}
           GA6_URL: ${{ secrets.GA6_URL }}
+          AIPIPE_TOKEN: ${{ secrets.AIPIPE_TOKEN }}
+          AIPIPE_BASE_URL: "https://aipipe.org/openai/v1"
+          AIPIPE_MODEL: "gpt-4o-mini"
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           DEEPSEEK_BASE_URL: "https://api.deepseek.com"
           DEEPSEEK_MODEL: "deepseek-flash"

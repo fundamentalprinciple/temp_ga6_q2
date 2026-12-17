@@ -17,9 +17,12 @@ from playwright.sync_api import sync_playwright
 GA6_URL = os.environ["GA6_URL"]
 PUBLIC_REPO = os.environ["PUBLIC_REPO"]
 GH_PAT = os.environ["GH_PAT"]
-LLM_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
-LLM_API_KEY = os.environ["DEEPSEEK_API_KEY"]
-LLM_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
+AIPIPE_TOKEN = os.getenv("AIPIPE_TOKEN", "")
+AIPIPE_BASE_URL = os.getenv("AIPIPE_BASE_URL", "https://aipipe.org/openai/v1")
+AIPIPE_MODEL = os.getenv("AIPIPE_MODEL", "gpt-4o-mini")
+DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
+DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
 
 POLL_SECONDS = 25
 MAX_RUNTIME_SECONDS = 5 * 3600  # 5 hours (under GitHub's 6-hour limit)
@@ -119,21 +122,48 @@ def hover_sweep_chart(page) -> list[str]:
     return sorted(observations)
 
 
+def _providers() -> list[tuple[str, str, str, str]]:
+    """Return LLM providers in priority order: free AI Pipe first, DeepSeek last."""
+    providers = []
+    if AIPIPE_TOKEN:
+        providers.append(("AI Pipe", AIPIPE_BASE_URL, AIPIPE_TOKEN, AIPIPE_MODEL))
+    if DEEPSEEK_API_KEY:
+        providers.append(("DeepSeek", DEEPSEEK_BASE_URL, DEEPSEEK_API_KEY, DEEPSEEK_MODEL))
+    return providers
+
+
 def llm_extract(bundle: dict) -> dict:
-    client = OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY)
+    providers = _providers()
+    if not providers:
+        raise RuntimeError("No LLM key is set (AIPIPE_TOKEN or DEEPSEEK_API_KEY).")
+
     prompt = (
         "Extract exact chart data as JSON: "
         '{"assignment":"EXACT-ID","values":{"D01":12345}}\n'
         "Whole-dollar integers only. No missing dates. No emails or tokens.\n\n"
         f"{json.dumps(bundle)[:45000]}"
     )
-    resp = client.chat.completions.create(
-        model=LLM_MODEL,
-        temperature=0,
-        response_format={"type": "json_object"},
-        messages=[{"role": "user", "content": prompt}],
-    )
-    return json.loads(resp.choices[0].message.content)
+    errors = []
+    for index, (name, base_url, api_key, model) in enumerate(providers):
+        try:
+            client = OpenAI(base_url=base_url, api_key=api_key)
+            resp = client.chat.completions.create(
+                model=model,
+                temperature=0,
+                response_format={"type": "json_object"},
+                messages=[{"role": "user", "content": prompt}],
+            )
+            content = resp.choices[0].message.content
+            if not content:
+                raise ValueError("empty reply")
+            result = json.loads(content)
+            print(f"Extracted chart data with {name} ({model}).", flush=True)
+            return result
+        except Exception as exc:
+            errors.append(f"{name}: {type(exc).__name__}: {str(exc)[:200]}")
+            if index + 1 < len(providers):
+                print(f"WARNING: {name} failed ({type(exc).__name__}). Trying fallback.", flush=True)
+    raise RuntimeError("All LLM providers failed: " + "; ".join(errors))
 
 
 def push_to_public_repo(report: dict) -> str:
